@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>短歌帳</title>
+<style>
+:root{color-scheme:light;--bg:#fbe5df;--paper:#fffaf8;--ink:#4a3533;--sub:#80615d;--line:#efbdb1;--salmon:#f4a896;--blue:#b5e0ee}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:34em;padding:env(safe-area-inset-top) 12px 40px;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif}
+h1{font-size:18px;border-bottom:3px solid var(--salmon);padding-bottom:6px}
+h2{font-size:15px;margin:28px 0 0}
+input,textarea,select,button{font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+input,textarea{width:100%}
+textarea{font-size:18px;line-height:1.8;resize:vertical}
+.row{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap}
+.row select{flex:1;min-width:0}
+.row button{flex:1 0 auto}
+.row select+button{flex:0 0 auto}
+button{background:var(--blue);border-color:var(--blue)}
+#save{background:var(--salmon);border-color:var(--salmon);font-weight:bold}
+#status{font-size:14px;color:var(--sub);min-height:1.5em;margin:8px 0}
+article{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:12px;margin-top:8px}
+article p{margin:0 0 6px;line-height:1.9;white-space:pre-wrap}
+article small{color:var(--sub);display:block;margin-bottom:6px}
+article button{font-size:13px;padding:4px 12px;margin-right:6px}
+#tate{writing-mode:vertical-rl;width:100%;height:19em;overflow:auto;background:var(--paper);border-radius:8px;padding:16px;margin-top:8px;font-size:20px;line-height:2;white-space:pre-wrap}
+</style>
+</head>
+<body>
+<h1>短歌帳</h1>
+<textarea id="body" rows="3" aria-label="短歌" placeholder="ここに一首"></textarea>
+<div class="row"><button id="space">一字空き</button><button id="new">新しい歌</button><button id="save">保存する</button></div>
+<div class="row"><select id="into" aria-label="保存先フォルダ"></select></div>
+<div id="status" role="status"></div>
+<h2>歌の一覧</h2>
+<div class="row"><select id="show" aria-label="表示するフォルダ"></select><button id="add">＋フォルダ</button><button id="ren">名前変更</button><button id="del">削除</button></div>
+<div class="row"><input id="q" type="search" placeholder="歌を検索"></div>
+<div class="row"><button id="view">縦書き表示</button></div>
+<div id="tate" hidden></div>
+<div id="list"></div>
+<div class="row"><button id="dl">ダウンロード</button><button id="bk">バックアップ</button><button id="rs">復元</button></div>
+<input type="file" id="file" accept=".json" hidden>
+<script>
+const KEY='tanka-v1',$=id=>document.getElementById(id),B=$('body');
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,5);
+let db,ok=true;
+// 前の版のデータ（五句に分かれた形）も読み込む
+function upgrade(d){
+  d=d||{poems:[],draft:{}};
+  d.folders=d.folders||[];
+  for(const p of [...d.poems,d.draft=d.draft||{}]){
+    if(p.body===undefined)p.body=(p.ku||[]).join('');
+    p.folder=p.folder||'';
+  }
+  d.draft.id=d.draft.id||null;
+  return d;
+}
+try{db=upgrade(JSON.parse(localStorage.getItem(KEY)))}catch(e){ok=false;db=upgrade()}
+const say=t=>$('status').textContent=t;
+function store(){
+  if(!ok){say('保存できません。コピーしてください');return false}
+  try{localStorage.setItem(KEY,JSON.stringify(db));return true}catch(e){say('保存に失敗しました');return false}
+}
+const shown=()=>{const f=$('show').value,q=$('q').value;return db.poems.filter(p=>(f==='*'||p.folder===f)&&p.body.includes(q))};
+function folders(sel='*'){
+  const all=[['','未分類'],...db.folders.map(f=>[f.id,f.name])];
+  const fill=(el,l,v)=>{el.replaceChildren(...l.map(x=>new Option(x[1],x[0])));el.value=v};
+  fill($('show'),[['*','すべての歌'],...all],sel);
+  fill($('into'),all.map(x=>[x[0],'保存先：'+x[1]]),db.draft.folder);
+  list();
+}
+function list(){
+  const l=shown();
+  $('tate').textContent=l.map(p=>p.body).join('\n\n');
+  $('list').replaceChildren(...l.map(p=>{
+    const a=document.createElement('article');
+    const add=(tag,t)=>{const e=document.createElement(tag);e.textContent=t;a.append(e);return e};
+    add('p',p.body);
+    add('small',[p.date,db.folders.find(f=>f.id===p.folder)?.name||'未分類'].join('　'));
+    add('button','開く').onclick=()=>{if(leave()){db.draft={id:p.id,body:p.body,folder:p.folder};store();load();scrollTo(0,0)}};
+    add('button','コピー').onclick=async()=>{try{await navigator.clipboard.writeText(p.body);say('コピーしました')}catch(e){say('コピーできませんでした')}};
+    add('button','削除').onclick=()=>{if(confirm('この歌を削除しますか？')){db.poems=db.poems.filter(x=>x.id!==p.id);if(db.draft.id===p.id)db.draft.id=null;store();list()}};
+    return a;
+  }));
+  if(!l.length)$('list').textContent=$('q').value?'見つかりませんでした':'保存した歌がここに並びます';
+}
+function load(){B.value=db.draft.body;$('into').value=db.draft.folder;say('')}
+function leave(){
+  const d=db.draft,p=db.poems.find(x=>x.id===d.id);
+  const changed=p?p.body!==d.body||p.folder!==d.folder:!!d.body;
+  return !changed||confirm('保存していない内容は消えます。よろしいですか？');
+}
+B.oninput=()=>{db.draft.body=B.value;store()};
+$('into').onchange=e=>{db.draft.folder=e.target.value;store()};
+$('space').onmousedown=e=>e.preventDefault();
+$('space').onclick=()=>{B.focus();B.setRangeText('　',B.selectionStart,B.selectionEnd,'end');B.oninput()};
+$('new').onclick=()=>{if(leave()){db.draft={id:null,body:'',folder:db.draft.folder};store();load()}};
+const PRAISE=['一首生まれました。おめでとうございます！','一文字でも詠めば、もう歌人です。','その言葉を残せたこと、素晴らしいです。','今日の心をつかまえましたね。','詠んだだけで花丸です！','三十一音の世界がまた一つ。','すてきな時間を過ごしましたね。','言葉を選んだ時間が尊いです。','書いて残した、大成功です。','歌集が育っています。','えらい！今日も詠めました。','その一字空きの呼吸まで大切に。','ひらめきを逃しませんでしたね。','あなただけの一首です。','指先から歌がこぼれました。','拍手を贈ります！','迷った言葉も、立派な一歩です。','日常が歌になりました。','詠み続ける人は素敵です。','最高です。また一首増えました！'];
+$('save').onclick=()=>{
+  const d=db.draft;
+  if(!d.body.trim())return say('一文字でも詠むと保存できます');
+  const old=db.poems.find(p=>p.id===d.id);
+  if(old)Object.assign(old,{body:d.body,folder:d.folder});
+  else{d.id=uid();db.poems.unshift({...d,date:new Date().toLocaleDateString('ja-JP')})}
+  if(store())say(PRAISE[Math.floor(Math.random()*PRAISE.length)]);
+  list();
+};
+$('show').onchange=list;
+$('q').oninput=list;
+$('view').onclick=()=>{const t=$('tate');t.hidden=!t.hidden;$('list').hidden=!t.hidden;$('view').textContent=t.hidden?'縦書き表示':'一覧に戻る'};
+$('add').onclick=()=>{const n=prompt('フォルダ名')?.trim();if(n){const f={id:uid(),name:n};db.folders.push(f);store();folders(f.id)}};
+const current=()=>db.folders.find(f=>f.id===$('show').value)||say('先に一覧の左の欄でフォルダを選んでください');
+$('ren').onclick=()=>{const f=current();if(!f)return;const n=prompt('新しい名前',f.name)?.trim();if(n){f.name=n;store();folders(f.id)}};
+$('del').onclick=()=>{
+  const f=current();if(!f||!confirm('フォルダを削除しますか？中の歌は「未分類」に移ります'))return;
+  for(const p of [...db.poems,db.draft])if(p.folder===f.id)p.folder='';
+  db.folders=db.folders.filter(x=>x!==f);store();folders();
+};
+function download(name,text){
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([text],{type:'text/plain;charset=utf-8'}));
+  a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000);
+}
+$('dl').onclick=()=>download('tanka.txt',shown().map(p=>p.body).join('\n\n'));
+$('bk').onclick=()=>download('tanka-backup.json',JSON.stringify(db));
+$('rs').onclick=()=>$('file').click();
+$('file').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const d=JSON.parse(await f.text());
+    if(!Array.isArray(d.poems))throw 0;
+    const next=upgrade(d);
+    if(confirm('今の歌集を置き換えますか？')){db=next;ok=true;store();folders();load()}
+  }catch(x){say('このファイルは読み込めませんでした')}
+};
+folders();load();
+if(!ok)say('保存データを読めません（上書き停止中）');
+</script>
+</body>
+</html>
